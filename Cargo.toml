@@ -1,0 +1,21 @@
+[package]
+name = "sound-board"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+axum = "0.8.9"
+derive_more = {version ="2.1.1", features =["deref","deref_mut"]}
+dirs = "6.0.0"
+eframe = "0.35.0"
+egui = "0.35.0"
+reqwest = "0.12"
+serde =  {version ="1.0.229", features = ["rc"]}
+serde_json = "1.0.151"
+serenity = { version = "0.12", features = ["cache", "client", "gateway", "rustls_backend", "voice", "standard_framework"] }
+songbird = {version = "0.6", features = ["serenity", "rustls", "tungstenite", "driver", "gateway"]}
+symphonia = {version = "0.5.2", features = ["aac", "mp3", "isomp4", "alac"]}
+tokio = {version = "1", features = ["macros", "rt-multi-thread", "signal", "sync"]}
+uuid = {version = "1.25.0", features =["v4"]}
+
+
