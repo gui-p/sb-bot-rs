@@ -24,6 +24,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use tokio::fs;
 use uuid::Uuid;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 struct TrackErrorNotifier;
 
@@ -45,7 +46,7 @@ impl VoiceEventHandler for TrackErrorNotifier {
 }
 
 struct TrackEndNotifier {
-    pub soundboard: Arc<Soundboard>,
+    pub app_state: Arc<AppState>,
     pub audio_id: Uuid,
 }
 
@@ -55,9 +56,33 @@ impl VoiceEventHandler for TrackEndNotifier {
         if let EventContext::Track(track_list) = ctx {
             for (state, _) in *track_list {
                 if state.playing == PlayMode::End {
-                    if let Ok(mut current_uuid_lock) = self.soundboard.current.lock() {
-
+                    if let Ok(mut current_uuid_lock) = self.app_state.soundboard.current.lock() {
                         if *current_uuid_lock == Some(self.audio_id) {
+                            let looping = self.app_state.looping.load(Ordering::Relaxed);
+                            if looping {
+                                let Ok (audios_lock) = self.app_state.soundboard.audios.try_read() else {
+                                    println!("Could not lock on audios while trying to loop current track");
+                                    return Some(Event::Cancel);
+                                };
+
+                                let Some(current_audio) = (*audios_lock).iter().find(|audio| Some(audio.id) == *current_uuid_lock) else {
+                                    println!("The current uuid audio is no longer available");
+                                    return Some(Event::Cancel);
+                                };
+
+                                let current_audio = current_audio.clone();
+                                *current_uuid_lock = Option::None;
+                                drop(current_uuid_lock);
+
+                                if let Err(why) = self.app_state.play(&current_audio, false) {
+                                    print!("Error trying to loop song: {why}");
+                                    return Some(Event::Cancel);
+                                }
+
+                                return Some(Event::Cancel);
+                            }
+
+
                             *current_uuid_lock = Option::None;
                             drop(current_uuid_lock);
                         }
@@ -169,6 +194,7 @@ struct AppState {
     pub default_guild_name: &'static str,
     pub track_save_file: PathBuf,
     pub fades: bool,
+    pub looping: Arc<AtomicBool>,
 }
 
 impl Default for AppState {
@@ -183,6 +209,7 @@ impl Default for AppState {
             default_guild_name: "No name guild",
             track_save_file: PathBuf::new(),
             fades: false,
+            looping: Arc::new(AtomicBool::new(false)),
         }
     }
 }
@@ -249,6 +276,8 @@ impl AppState {
     }
 
     fn play(&self, audio: &YtAudio, fading: bool) -> Result<(), String> {
+
+        let app = self.clone();
         let bot = self.bot.clone();
         let http_client = self.http_client.clone();
 
@@ -301,7 +330,7 @@ impl AppState {
             _ = handle.add_event(
                 Event::Track(TrackEvent::End),
                 TrackEndNotifier {
-                    soundboard: soundboard.clone(),
+                    app_state: Arc::new(app),
                     audio_id: new_current_uuid.clone(),
                 },
             );
@@ -328,6 +357,7 @@ impl AppState {
             return Err("There is no current track".to_string());
         };
  
+
         *current_track_lock = Option::None;
         self.soundboard.lock_set_state(PlayMode::Stop);
  
@@ -542,7 +572,12 @@ impl App for AppState {
                 ui.add_space(14.0);
                 ui.horizontal(|ui| {
                     ui.heading(egui::RichText::new("Soundboard").size(17.0).strong());
-                    ui.toggle_value(&mut self.fades, "Fade switch")
+                    ui.toggle_value(&mut self.fades, "Fade switch");
+
+                    let mut looping = self.looping.load(Ordering::Relaxed);
+                    if ui.toggle_value(&mut looping, "loop").changed() {
+                        self.looping.store(looping, Ordering::Relaxed);
+                    };
                 });
                 ui.add_space(6.0);
 
